@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BBMS Login</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet"
+        href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-image: url('https://source.unsplash.com/random/1600x900/?hospital,blood,medical');
+            background-size: cover;
+            background-position: center;
+        }
+        .login-overlay {
+            background-color: rgba(0, 0, 0, 0.6);
+        }
+    </style>
+</head>
+
+<body class="flex items-center justify-center min-h-screen">
+    <div class="absolute inset-0 login-overlay"></div>
+
+    <div class="relative bg-white bg-opacity-90 backdrop-blur-sm p-8 rounded-2xl shadow-2xl w-full max-w-md m-4">
+        <div class="text-center mb-8">
+            <i class="fas fa-hand-holding-medical text-5xl text-red-600"></i>
+            <h1 class="text-3xl font-bold text-gray-800 mt-4">Blood Bank Management</h1>
+            <p class="text-gray-600">Please sign in to continue</p>
+        </div>
+
+        <form id="loginForm">
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700">Username</label>
+                <input type="text" id="username" name="username"
+                    class="mt-1 block w-full px-4 py-2 bg-gray-50 border border-gray-300 rounded-lg
+                    focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    placeholder="admin" required>
+            </div>
+
+            <div class="mb-6">
+                <label class="block text-sm font-medium text-gray-700">Password</label>
+                <input type="password" id="password" name="password"
+                    class="mt-1 block w-full px-4 py-2 bg-gray-50 border border-gray-300 rounded-lg
+                    focus:ring-2 focus:ring-red-500 focus:border-red-500"
+                    placeholder="password" required>
+            </div>
+
+            <button type="submit"
+                class="w-full bg-red-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-red-700
+                focus:ring-2 focus:ring-offset-2 focus:ring-red-500 transition-transform hover:scale-105 duration-300">
+                Login
+            </button>
+        </form>
+
+        <p id="error-message" class="text-red-500 text-center mt-4"></p>
+    </div>
+
+    <script>
+        document.getElementById("loginForm").addEventListener("submit", async function (event) {
+            event.preventDefault();
+
+            const username = document.getElementById("username").value;
+            const password = document.getElementById("password").value;
+            const errorMessage = document.getElementById("error-message");
+
+            try {
+                const response = await fetch("/api/login", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ username, password })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    window.location.href = "/dashboard";
+                } else {
+                    errorMessage.textContent = data.message || "Invalid username or password.";
+                }
+
+            } catch (err) {
+                console.error(err);
+                errorMessage.textContent = "Server error. Try again later.";
+            }
+        });
+    </script>
+</body>
+</html>

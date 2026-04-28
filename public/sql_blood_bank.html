@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SQL Database Management System Project</title>
+    <!-- Load Tailwind CSS for colorful styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Load the sql.js library (SQLite implementation) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/sql-wasm.js"></script>
+    <style>
+        /* Custom colors for a vibrant look */
+        body { font-family: 'Inter', sans-serif; background-color: #f7f7f7; }
+        .bg-blood-red { background-color: #E53935; }
+        .text-blood-red { color: #E53935; }
+        .border-blood-red { border-color: #E53935; }
+        .shadow-lg-red { box-shadow: 0 10px 15px -3px rgba(229, 57, 53, 0.5), 0 4px 6px -2px rgba(229, 57, 53, 0.05); }
+
+        /* General list item styles */
+        .list-item {
+            animation: fadeIn 0.3s ease-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background-color: #fca5a5; border-radius: 4px; }
+    </style>
+    <script type="text/javascript">
+        // --- GLOBAL SETUP ---
+        let db = null; 
+        const bloodGroups = ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'];
+        
+        // --- UTILITY FUNCTIONS ---
+        function displayMessage(message, type = 'status') {
+            const statusDiv = document.getElementById('status-message');
+            statusDiv.textContent = message;
+            statusDiv.classList.remove('hidden', 'text-green-600', 'text-red-600', 'bg-red-100', 'bg-green-100');
+            
+            if (type === 'error') {
+                statusDiv.classList.add('text-red-600', 'bg-red-100');
+            } else {
+                statusDiv.classList.add('text-green-600', 'bg-green-100');
+                setTimeout(() => statusDiv.classList.add('hidden'), 5000);
+            }
+        }
+
+        // --- SQL DATABASE INITIALIZATION (CREATE TABLE) ---
+        window.onload = async () => {
+            document.getElementById('loading-overlay').classList.remove('hidden');
+            try {
+                const SQL = await initSqlJs({
+                    locateFile: file => `https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/${file}`
+                });
+                db = new SQL.Database();
+                
+                // 1. SQL CREATE TABLE for Donors
+                const createDonorsSQL = `
+                    CREATE TABLE Donors (
+                        donor_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        name TEXT NOT NULL,
+                        blood_group TEXT NOT NULL,
+                        contact TEXT,
+                        registered_at TEXT
+                    );
+                `;
+                db.run(createDonorsSQL);
+
+                // 2. SQL CREATE TABLE for Recipients
+                const createRecipientsSQL = `
+                    CREATE TABLE Recipients (
+                        request_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        hospital_name TEXT NOT NULL,
+                        blood_group_needed TEXT NOT NULL,
+                        units_needed INTEGER,
+                        requested_at TEXT
+                    );
+                `;
+                db.run(createRecipientsSQL);
+
+                displayMessage("SQL Database ready! Two tables ('Donors' and 'Recipients') created.");
+                
+                // Load existing data
+                refreshDonorList();
+                refreshRecipientList();
+                
+                // Populate blood group dropdowns
+                const donorSelect = document.getElementById('donor-bloodgroup');
+                const recipientSelect = document.getElementById('recipient-bloodgroup');
+                bloodGroups.forEach(group => {
+                    donorSelect.add(new Option(group, group));
+                    recipientSelect.add(new Option(group, group));
+                });
+
+
+            } catch (error) {
+                displayMessage("Failed to initialize SQL Database: " + error.message, 'error');
+            } finally {
+                document.getElementById('loading-overlay').classList.add('hidden');
+            }
+        };
+
+        // --- SQL DONOR MANAGEMENT (CREATE/INSERT & DELETE & SELECT) ---
+
+        // SQL INSERT for Donor
+        function registerDonor(event) {
+            event.preventDefault();
+            if (!db) { displayMessage("SQL Database not initialized.", 'error'); return; }
+
+            const name = document.getElementById('donor-name').value.trim();
+            const bloodGroup = document.getElementById('donor-bloodgroup').value;
+            const contact = document.getElementById('donor-contact').value.trim();
+            const timestamp = new Date().toISOString();
+
+            if (!name || !contact || !bloodGroups.includes(bloodGroup)) {
+                displayMessage("Please ensure all donor fields are valid.", 'error');
+                return;
+            }
+
+            try {
+                // Execute SQL INSERT
+                const insertSQL = `
+                    INSERT INTO Donors (name, blood_group, contact, registered_at) 
+                    VALUES (?, ?, ?, ?);
+                `;
+                db.run(insertSQL, [name, bloodGroup, contact, timestamp]);
+                
+                displayMessage(`Donor ${name} registered successfully with SQL INSERT!`);
+                document.getElementById('donor-form').reset();
+                refreshDonorList(); // Re-run SQL SELECT
+            } catch (e) {
+                displayMessage("SQL INSERT Error: " + e.message, 'error');
+            }
+        }
+
+        // SQL DELETE for Donor
+        function deleteDonor(donorId) {
+            if (!confirm(`Are you sure you want to run SQL DELETE for Donor ID: ${donorId}?`)) {
+                return;
+            }
+            if (!db) { displayMessage("SQL Database not initialized.", 'error'); return; }
+
+            try {
+                // Execute SQL DELETE FROM
+                const deleteSQL = `
+                    DELETE FROM Donors WHERE donor_id = ?;
+                `;
+                db.run(deleteSQL, [donorId]);
+                
+                displayMessage(`Donor ID ${donorId} deleted using SQL DELETE!`);
+                refreshDonorList(); // Re-run SQL SELECT
+            } catch (e) {
+                displayMessage("SQL DELETE Error: " + e.message, 'error');
+            }
+        }
+        
+        // SQL SELECT for Donors and Stock
+        function refreshDonorList() {
+            if (!db) return;
+
+            try {
+                // Execute SQL SELECT *
+                const selectSQL = `
+                    SELECT donor_id, name, blood_group, contact, registered_at
+                    FROM Donors
+                    ORDER BY donor_id DESC;
+                `;
+                const result = db.exec(selectSQL); 
+                
+                const donors = [];
+                if (result.length > 0) {
+                    const columns = result[0].columns;
+                    const values = result[0].values;
+                    
+                    values.forEach(row => {
+                        let donor = {};
+                        columns.forEach((col, index) => {
+                            donor[col] = row[index];
+                        });
+                        donors.push(donor);
+                    });
+                }
+                
+                calculateAndRenderStock(donors); 
+                renderDonorList(donors);
+
+            } catch (error) {
+                displayMessage("SQL SELECT Error: " + error.message, 'error');
+            }
+        }
+
+        // --- SQL RECIPIENT MANAGEMENT (CREATE/INSERT & SELECT) ---
+        
+        // SQL INSERT for Recipient Request
+        function registerRecipient(event) {
+            event.preventDefault();
+            if (!db) { displayMessage("SQL Database not initialized.", 'error'); return; }
+
+            const hospital = document.getElementById('recipient-hospital').value.trim();
+            const bloodGroup = document.getElementById('recipient-bloodgroup').value;
+            const units = parseInt(document.getElementById('recipient-units').value.trim());
+            const timestamp = new Date().toISOString();
+
+            if (!hospital || units < 1 || !bloodGroups.includes(bloodGroup)) {
+                displayMessage("Please ensure all recipient fields are valid.", 'error');
+                return;
+            }
+
+            try {
+                // Execute SQL INSERT INTO Recipients table
+                const insertSQL = `
+                    INSERT INTO Recipients (hospital_name, blood_group_needed, units_needed, requested_at) 
+                    VALUES (?, ?, ?, ?);
+                `;
+                db.run(insertSQL, [hospital, bloodGroup, units, timestamp]);
+                
+                displayMessage(`Request for ${units} units of ${bloodGroup} registered with SQL INSERT!`);
+                document.getElementById('recipient-form').reset();
+                refreshRecipientList(); // Re-run SQL SELECT
+            } catch (e) {
+                displayMessage("SQL INSERT Error (Recipients): " + e.message, 'error');
+            }
+        }
+        
+        // SQL SELECT for Recipients
+        function refreshRecipientList() {
+            if (!db) return;
+
+            try {
+                // Execute SQL SELECT * from Recipients table
+                const selectSQL = `
+                    SELECT request_id, hospital_name, blood_group_needed, units_needed, requested_at
+                    FROM Recipients
+                    ORDER BY request_id ASC;
+                `;
+                const result = db.exec(selectSQL);
+                
+                const recipients = [];
+                if (result.length > 0) {
+                    const columns = result[0].columns;
+                    const values = result[0].values;
+                    
+                    values.forEach(row => {
+                        let request = {};
+                        columns.forEach((col, index) => {
+                            request[col] = row[index];
+                        });
+                        recipients.push(request);
+                    });
+                }
+                renderRecipientList(recipients);
+
+            } catch (error) {
+                displayMessage("SQL SELECT Error (Recipients): " + error.message, 'error');
+            }
+        }
+        
+        // --- RENDERING FUNCTIONS (HTML Display) ---
+
+        function calculateAndRenderStock(donors) {
+            const stock = {};
+            bloodGroups.forEach(group => stock[group] = 0);
+            donors.forEach(donor => {
+                if (donor.blood_group && stock.hasOwnProperty(donor.blood_group)) {
+                    stock[donor.blood_group]++;
+                }
+            });
+
+            const stockDiv = document.getElementById('stock-dashboard');
+            stockDiv.innerHTML = '';
+            bloodGroups.forEach(group => {
+                const count = stock[group];
+                const cardColor = count > 2 ? 'bg-green-500' : (count > 0 ? 'bg-yellow-500' : 'bg-gray-500');
+                
+                const stockItem = document.createElement('div');
+                stockItem.className = `p-3 rounded-lg text-white font-bold text-center transition duration-300 transform hover:scale-105 ${cardColor}`;
+                stockItem.innerHTML = `<p class="text-sm">${group}</p><p class="text-xl">${count}</p>`;
+                stockDiv.appendChild(stockItem);
+            });
+        }
+
+        function renderDonorList(donors) {
+            const listDiv = document.getElementById('donor-list');
+            listDiv.innerHTML = '';
+            if (donors.length === 0) {
+                listDiv.innerHTML = '<p class="text-center text-gray-500 py-4">No donors registered yet. SQL table is empty.</p>';
+                return;
+            }
+
+            donors.forEach(donor => {
+                const timeString = new Date(donor.registered_at).toLocaleString();
+                const groupColor = donor.blood_group === 'O+' || donor.blood_group === 'O-' ? 'bg-green-500' : 'bg-red-500';
+
+                const donorItem = document.createElement('div');
+                donorItem.className = 'list-item bg-white p-4 rounded-xl shadow-md flex justify-between items-center mb-3 transition duration-300 hover:shadow-lg';
+                donorItem.innerHTML = `
+                    <div class="flex items-center space-x-4 min-w-0">
+                        <span class="font-bold text-lg px-3 py-1 rounded-full text-white ${groupColor} min-w-[70px] text-center">${donor.blood_group}</span>
+                        <div class="truncate">
+                            <p class="font-semibold text-gray-800 text-md truncate">${donor.name}</p>
+                            <p class="text-xs text-gray-500 truncate">ID: ${donor.donor_id} | Contact: ${donor.contact}</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center space-x-2 flex-shrink-0">
+                        <button onclick="window.deleteDonor(${donor.donor_id})" 
+                                class="bg-gray-100 hover:bg-red-100 text-red-600 p-2 rounded-full transition duration-150"
+                                title="Execute SQL DELETE">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                                <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm4 0a1 1 0 10-2 0v6a1 1 0 102 0V8z" clip-rule="evenodd" />
+                            </svg>
+                        </button>
+                    </div>
+                `;
+                listDiv.appendChild(donorItem);
+            });
+        }
+        
+        function renderRecipientList(recipients) {
+            const listDiv = document.getElementById('recipient-list');
+            listDiv.innerHTML = '';
+            if (recipients.length === 0) {
+                listDiv.innerHTML = '<p class="text-center text-gray-500 py-4">No active recipient requests.</p>';
+                return;
+            }
+
+            recipients.forEach(recipient => {
+                const timeString = new Date(recipient.requested_at).toLocaleString();
+                const statusColor = recipient.units_needed > 2 ? 'bg-red-100 text-red-700' : 'bg-yellow-100 text-yellow-700';
+
+                const recipientItem = document.createElement('div');
+                recipientItem.className = 'list-item bg-white p-4 rounded-xl shadow-md flex justify-between items-center mb-3 border-l-4 border-blue-500';
+                recipientItem.innerHTML = `
+                    <div class="flex items-center space-x-4">
+                        <span class="font-bold text-lg px-3 py-1 rounded-full bg-blue-500 text-white min-w-[70px] text-center">${recipient.blood_group_needed}</span>
+                        <div>
+                            <p class="font-semibold text-gray-800 text-md">${recipient.units_needed} unit(s) needed by ${recipient.hospital_name}</p>
+                            <p class="text-xs text-gray-500">Requested: ${timeString}</p>
+                        </div>
+                    </div>
+                    <span class="text-xs font-medium px-2 py-1 rounded-full ${statusColor}">
+                        REQUEST ID: ${recipient.request_id}
+                    </span>
+                `;
+                listDiv.appendChild(recipientItem);
+            });
+        }
+        
+        // Expose functions to global scope for HTML events
+        window.registerDonor = registerDonor;
+        window.deleteDonor = deleteDonor;
+        window.registerRecipient = registerRecipient;
+    </script>
+</head>
+
+<body class="bg-gray-50 min-h-screen p-4 sm:p-6">
+
+    <!-- Loading Overlay -->
+    <div id="loading-overlay" class="fixed inset-0 bg-gray-100 bg-opacity-75 flex items-center justify-center z-50">
+        <div class="text-blood-red text-xl font-semibold">Initializing SQL Engine...</div>
+    </div>
+
+    <div class="max-w-4xl mx-auto">
+        
+        <!-- Header -->
+        <header class="text-center mb-6">
+            <h1 class="text-3xl sm:text-4xl font-extrabold text-blood-red mb-2">
+                <span class="inline-block align-middle mr-2">📚</span>
+                DBMs Project: SQL Blood Bank System
+            </h1>
+            <p class="text-md text-gray-700">Practice your core SQL operations (CREATE, INSERT, SELECT, DELETE) here.</p>
+        </header>
+
+        <!-- Status Message -->
+        <div id="status-message" class="hidden p-3 mb-4 rounded-lg font-medium text-center border"></div>
+
+        <!-- --- SECTION 1: STOCK SUMMARY --- -->
+        <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">💉 Current Blood Stock (Count from SQL SELECT)</h2>
+        <div id="stock-dashboard" class="grid grid-cols-4 sm:grid-cols-8 gap-3 mb-8">
+            <div class="col-span-4 sm:col-span-8 text-center text-gray-500 py-4">Calculating stock...</div>
+        </div>
+
+        <!-- --- SECTION 2: FORMS (SQL OPERATIONS) --- -->
+        <div class="grid md:grid-cols-2 gap-8 mb-8">
+            
+            <!-- Donor Registration Card -->
+            <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-lg-red border-t-4 border-blood-red">
+                <h2 class="text-xl font-bold text-gray-800 mb-4">🩸 Donor Management (SQL INSERT INTO Donors)</h2>
+                <form id="donor-form" onsubmit="window.registerDonor(event)">
+                    <div class="space-y-4">
+                        <div><label for="donor-name" class="block text-sm font-medium text-gray-700">Full Name</label>
+                            <input type="text" id="donor-name" required placeholder="Jane Doe" class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-blood-red focus:border-blood-red">
+                        </div>
+                        <div class="flex space-x-4">
+                            <div class="w-1/3"><label for="donor-bloodgroup" class="block text-sm font-medium text-gray-700">Group</label>
+                                <select id="donor-bloodgroup" required class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-blood-red focus:border-blood-red bg-white appearance-none">
+                                    <!-- Options populated by JS -->
+                                </select>
+                            </div>
+                            <div class="w-2/3"><label for="donor-contact" class="block text-sm font-medium text-gray-700">Contact</label>
+                                <input type="text" id="donor-contact" required placeholder="555-1234" class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-blood-red focus:border-blood-red">
+                            </div>
+                        </div>
+                    </div>
+                    <button type="submit" class="mt-6 w-full bg-blood-red text-white py-3 rounded-xl font-semibold text-lg hover:bg-red-700 transition duration-300 shadow-lg shadow-red-300/50">
+                        Execute SQL INSERT
+                    </button>
+                </form>
+            </div>
+
+            <!-- Recipient Request Card -->
+            <div class="bg-white p-6 sm:p-8 rounded-2xl shadow-lg-red border-t-4 border-blue-500">
+                <h2 class="text-xl font-bold text-gray-800 mb-4">🏥 Recipient Request (SQL INSERT INTO Recipients)</h2>
+                <form id="recipient-form" onsubmit="window.registerRecipient(event)">
+                    <div class="space-y-4">
+                        <div><label for="recipient-hospital" class="block text-sm font-medium text-gray-700">Requesting Hospital</label>
+                            <input type="text" id="recipient-hospital" required placeholder="City General Hospital" class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-blue-500 focus:border-blue-500">
+                        </div>
+                        <div class="flex space-x-4">
+                            <div class="w-1/2"><label for="recipient-bloodgroup" class="block text-sm font-medium text-gray-700">Blood Group Needed</label>
+                                <select id="recipient-bloodgroup" required class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-blue-500 focus:border-blue-500 bg-white appearance-none">
+                                    <!-- Options populated by JS -->
+                                </select>
+                            </div>
+                            <div class="w-1/2"><label for="recipient-units" class="block text-sm font-medium text-gray-700">Units Needed</label>
+                                <input type="number" id="recipient-units" required min="1" value="1" class="mt-1 block w-full px-4 py-2 border border-gray-300 rounded-xl focus:ring-blue-500 focus:border-blue-500">
+                            </div>
+                        </div>
+                    </div>
+                    <button type="submit" class="mt-6 w-full bg-blue-600 text-white py-3 rounded-xl font-semibold text-lg hover:bg-blue-700 transition duration-300 shadow-lg shadow-blue-300/50">
+                        Execute SQL INSERT
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <!-- --- SECTION 3: LISTS (SQL SELECT) --- -->
+        <div class="grid md:grid-cols-2 gap-8">
+            <!-- Donor List Section -->
+            <div>
+                <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">✅ Donor Records (SQL SELECT * FROM Donors)</h2>
+                <div id="donor-list" class="space-y-3 max-h-96 overflow-y-auto custom-scrollbar">
+                    <p class="text-center text-gray-500 py-4">Waiting for SQL Database to load...</p>
+                </div>
+            </div>
+            
+            <!-- Recipient List Section -->
+            <div>
+                <h2 class="text-2xl font-bold text-gray-800 mb-4 border-b pb-2">⚠️ Recipient Requests (SQL SELECT * FROM Recipients)</h2>
+                <div id="recipient-list" class="space-y-3 max-h-96 overflow-y-auto custom-scrollbar">
+                    <p class="text-center text-gray-500 py-4">Waiting for SQL Database to load...</p>
+                </div>
+            </div>
+        </div>
+        
+        <!-- Database Explanation Footer -->
+        <footer class="text-center text-xs text-gray-500 pt-4 border-t mt-8">
+            <p>This project demonstrates DBMs operations using **real SQL commands** via the **sql.js** library.</p>
+            <p>The core operations are: <span class="font-bold">CREATE TABLE, INSERT INTO, SELECT \*,</span> and <span class="font-bold">DELETE FROM.</span></p>
+        </footer>
+        
+    </div>
+</body>
+</html>
